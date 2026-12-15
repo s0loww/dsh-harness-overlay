@@ -11,15 +11,17 @@ import {targetState,canonical} from '../installer/fs-state.mjs'
 import {sealReceipt,verifyReceiptIntegrity} from '../installer/receipt.mjs'
 const GUID='1bf39983-50d0-5fe0-9ef4-cece76f67c5e',THUMB='A'.repeat(40),clone=value=>structuredClone(value)
 const put=async(path,text)=>{await mkdir(join(path,'..'),{recursive:true});await writeFile(path,text)}
-async function fixture(t,{mode='normal'}={}){
+async function fixture(t,{mode='normal',unregistered=false}={}){
  const f=await hostFixture(t)
  await put(join(f.options.oldInstallRoot,'Uninstall DeepSeek Harness.exe'),'SIGNED_OLD_UNINSTALLER')
  await put(join(f.options.newInstallRoot,'Uninstall DeepSeek Harness.exe'),'SIGNED_OLD_UNINSTALLER')
  const plan=await buildHostUpgradePlan(f.options),shadow=await stageHostUpgradeShadow(plan),applied=await applyHostUpgrade(shadow.receiptPath,{...f.options,acknowledgement:HOST_UPGRADE_ACK})
  const scope={registry:[{hive:'CurrentUser',view:'Registry64',subkey:`Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${GUID}`},{hive:'LocalMachine',view:'Registry64',subkey:`Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${GUID}`}],shortcuts:[join(f.root,'Desktop/DeepSeek Harness.lnk'),join(f.root,'StartMenu/DeepSeek Harness.lnk')]}
+ if(unregistered)scope.registry.push(...scope.registry.map(row=>({...row,view:'Registry32'})))
  await put(scope.shortcuts[0],'OLD_SHORTCUT')
  const makeTree=(location,version,uninstaller)=>({exists:true,values:[{name:'DisplayVersion',kind:'String',value:version},{name:'InstallLocation',kind:'String',value:location},{name:'UninstallString',kind:'String',value:`"${uninstaller}" /currentuser`}],children:[]})
- const registry=[{...scope.registry[0],tree:makeTree(f.options.oldInstallRoot,'test-old',join(f.options.oldInstallRoot,'Uninstall DeepSeek Harness.exe'))},{...scope.registry[1],tree:makeTree(join(f.root,'OtherInstallation'),'other-version',join(f.root,'OtherInstallation/uninstall.exe'))}]
+ const registry=unregistered?scope.registry.map(row=>({...row,tree:{exists:false,values:[],children:[]}})):
+  [{...scope.registry[0],tree:makeTree(f.options.oldInstallRoot,'test-old',join(f.options.oldInstallRoot,'Uninstall DeepSeek Harness.exe'))},{...scope.registry[1],tree:makeTree(join(f.root,'OtherInstallation'),'other-version',join(f.root,'OtherInstallation/uninstall.exe'))}]
  let calls=0,restoreFailure=false,signatureInvalid=false
  const ops={fixture:true,assertStopped:async()=>{},assertInstallerStopped:async()=>{}}
  // Keep the fake registry strict: production descriptors and row order are used.
@@ -28,7 +30,7 @@ async function fixture(t,{mode='normal'}={}){
  ops.restoreRegistry=async rows=>{for(const row of rows){assert.equal(row.hive,'CurrentUser','unchanged HKLM is inventory-only');registry[0]=clone(row);if(restoreFailure){restoreFailure=false;throw Object.assign(new Error('fixture registry I/O failure'),{code:'FIXTURE_REGISTRY_IO'})}}}
  ops.runInstaller=async(path,args,settings)=>{
   calls++;assert.ok(path.includes('official-installer-source'));assert.notEqual(path,join(f.root,'official-setup.exe'))
-  assert.deepEqual(args,['--updated','/S','/currentuser','/D='+f.options.oldInstallRoot]);assert.equal(settings.windowsVerbatimArguments,true)
+  assert.deepEqual(args,[...unregistered?[]:['--updated'],'/S','/currentuser','/D='+f.options.oldInstallRoot]);assert.equal(settings.windowsVerbatimArguments,true)
   await put(join(f.options.oldInstallRoot,'Uninstall DeepSeek Harness.exe'),'SIGNED_NEW_OFFICIAL_UNINSTALLER');await put(join(f.options.oldInstallRoot,'new-official-notices.txt'),'NEW_OFFICIAL_NOTICE')
   registry[0].tree=makeTree(f.options.oldInstallRoot,'test-new',join(f.options.oldInstallRoot,'Uninstall DeepSeek Harness.exe'))
   await put(scope.shortcuts[0],'NEW_SHORTCUT');await put(scope.shortcuts[1],'NEW_START_MENU')
@@ -86,6 +88,14 @@ test('registered old uninstaller must identify the selected root before official
  // Capture a fresh legitimate-but-wrong OS snapshot to exercise root binding.
  const before=JSON.parse(await readFile(f.options.osBeforePath,'utf8'));before.snapshot.registry=clone(f.registry);await writeFile(f.options.osBeforePath,canonical(sealReceipt(before)))
  await assert.rejects(runVerifiedOfficialInstallerAndFinalize(f.applied.receiptPath,f.options),{code:'WINDOWS_FINALIZATION_OLD_UNINSTALL_COMMAND_MISMATCH'});assert.equal(f.calls,0)
+})
+test('a pinned signed copy without registration installs only when explicitly selected',async t=>{
+ const f=await fixture(t,{unregistered:true})
+ await assert.rejects(runVerifiedOfficialInstallerAndFinalize(f.applied.receiptPath,f.options),{code:'WINDOWS_FINALIZATION_OLD_REGISTRY_ROOT_MISMATCH'})
+ assert.equal(f.calls,0)
+ const result=await runVerifiedOfficialInstallerAndFinalize(f.applied.receiptPath,{...f.options,allowUnregisteredInstall:true})
+ const receipt=JSON.parse(await readFile(result.receiptPath,'utf8'))
+ assert.equal(receipt.bridge.registry,null);assert.equal(receipt.status,'windows-finalized');assert.equal(f.calls,1)
 })
 for(const mode of ['installer-failure','data-change','delete-home','bad-baseline'])test(`failed official phase ${mode} can restore exact host, profile and OS`,async t=>{
  const f=await fixture(t,{mode});let failed

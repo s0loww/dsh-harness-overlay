@@ -7,15 +7,18 @@ export function modelRouteId(route) {
 
 async function nativeModules() {
   const metadata = await import('@deepseek-ai/dsh-agent-loop/package.json', { with: { type: 'json' } })
-  if (metadata.default.version !== '0.2.2-rc.1') throw new Error('SKILL_EVAL_NATIVE_VERSION_UNSUPPORTED')
+  const usesRegistry = metadata.default.version === '0.3.0-rc.2'
+  if (!usesRegistry && metadata.default.version !== '0.2.2-rc.1') throw new Error('SKILL_EVAL_NATIVE_VERSION_UNSUPPORTED')
   const [cordis, sessions, projections, agents, loop, prompt, llm, tools, executor] = await Promise.all([
-    import('@deepseek-ai/cordis'), import('@deepseek-ai/dsh-session'), import('@deepseek-ai/dsh-session-projection'), import('@deepseek-ai/dsh-agent'), import('@deepseek-ai/dsh-agent-loop'), import('@deepseek-ai/dsh-system-prompt'), import('@deepseek-ai/dsh-llm'), import('@deepseek-ai/dsh-tools'), import('@deepseek-ai/dsh-tool-executor-native'),
+    import('@deepseek-ai/cordis'), import('@deepseek-ai/dsh-session'), import('@deepseek-ai/dsh-session-projection'), import('@deepseek-ai/dsh-agent'), import('@deepseek-ai/dsh-agent-loop'), import('@deepseek-ai/dsh-system-prompt'), import('@deepseek-ai/dsh-llm'), import('@deepseek-ai/dsh-tools'),
+    usesRegistry ? import('@deepseek-ai/dsh-tool-registry-native') : import('@deepseek-ai/dsh-tool-executor-native'),
   ])
-  return { ...cordis, ...sessions, ...projections, ...agents, ...loop, ...prompt, ...llm, ...tools, NativeToolExecutor: executor.NativeToolExecutor }
+  const mountTools = usesRegistry ? executor.apply : scope => scope.tools.setExecutor(new executor.NativeToolExecutor(scope, () => 1))
+  return { ...cordis, ...sessions, ...projections, ...agents, ...loop, ...prompt, ...llm, ...tools, mountTools }
 }
 
 /**
- * Actual native 0.2.2 session host. Entire Cordis tree is new for each case.
+ * Actual native session host. Entire Cordis tree is new for each case.
  * Authenticated provider adapter is borrowed; no credentials/profile are copied.
  * No filesystem, shell, MCP, native skill discovery or persistence service exists.
  */
@@ -49,7 +52,7 @@ export function createNativeSessionFactory({ sourceLlm, route, verifyScope, onCa
       await mount('eval-prompt', [], scope => new sdk.SystemPrompt(scope, { includeHarnessIdentity: false, includeRuntimeContext: false }))
       await mount('eval-llm', [], scope => new sdk.LlmRuntime(scope))
       await mount('eval-tools', ['systemPrompt'], scope => new sdk.ToolsService(scope))
-      await mount('eval-native-executor', ['tools'], scope => scope.tools.setExecutor(new sdk.NativeToolExecutor(scope, () => 1)))
+      await mount('eval-native-tools', ['tools'], sdk.mountTools)
       await mount('eval-provider', ['llm'], scope => {
         scope.llm.registerAdapter([route.provider], registration.adapter)
         scope.on('llm/stream', (options, next) => {

@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "hostVersion": "0.3.0-rc.2",
+  "native0302": {
+    "@deepseek-ai/cosmokit": "b5d32819ab41cb9327eb77e31928643c5dbbe3a37ee7d094156bba41f5de2993",
+    "@deepseek-ai/schemastery": "11296da67e76423ac784631c5998d4528403f549a5c6a9d6942fc36684d30377",
+    "@deepseek-ai/dsh-storage-domain": "51f7a8ccf63b10d014dfaf0e2a3a8ce1e384b5f252506e1ccde4428a25329901",
+    "@deepseek-ai/dsh-client-ui-settings-general": "8f6d846e817c335a585f72b8759229fd35e4862ce016d377f9e72fd0096b3447",
+    "@deepseek-ai/dsh-client-ui-settings-models": "02559d6d27084c1f6cb9a5b3f756cc60116e3eb7dacc00e23d7fdc0b70a6775c",
+    "@deepseek-ai/dsh-client-ui-settings-account": "e92b22a892d9098e8fdabba0cf323c7b74189dea14c4036c06933684ce7676bd",
+    "@deepseek-ai/dsh-fs-patch": "b9c1b8b35ee12a6933ce812a2b76e8560096ea6891bf132cf8374f8bc7b4f9b8",
+    "@deepseek-ai/dsh-fs-local": "06a2215bc0fccb207f513b0695f520df38fcd367ac7e0748b8886067441e3bc3",
+    "@deepseek-ai/dsh-fs-sandbox": "081512ca1e5d4885137d62cf6dded34efdcb90992e660428170a8c1a0eec1da4",
+    "@deepseek-ai/dsh-util-file-operations": "af8b1a7ddbbda39760ee1f8656301a3259f70171e3ee97f05217cdd443aaec87",
+    "@deepseek-ai/dsh-llm": "e78f75a40dd1c1a3b2dd79a3bf74cb89bead4be27190a347f52cfaab6cd32da8",
+    "zod": "59d120aa27034ecaaa72f1e8b0a2d75c024d4a14d9125552c3172751b36afe98"
+  },
+  "native022": {
+    "@deepseek-ai/dsh-client-ui-settings-plugins": "2bbd690bd8d9dc90eb4e6fbc2cec597438743bde3708c5552cfbb620ab30b1b8",
+    "@deepseek-ai/dsh-client-ui-settings-plugin-inventory": "b1e21bfbda8a690d2a690ae774739e9af08d0b8ae2bfce870bf13fc4dc2db3f3"
+  },
+  "npm": {
+    "acp-next": {
+      "node_modules/@agentclientprotocol/sdk": "195e4d22c06be46051824dff8a8fea28dcda228ed6c2cefba2af932ff12d66c8",
+      "node_modules/@hono/node-server": "e3e8637b03d9802272bd7881fc2a6cdabc43381c98b70ae70e85a4e840c85470",
+      "node_modules/@modelcontextprotocol/client": "cf49ffa7ad6bdaa0ca3cbc04dbf97bd9a44a4e0553d01f1db61086d85184fdd0",
+      "node_modules/@modelcontextprotocol/core": "3b3920671f0ae5f81a3b322ff332cf2dd0eb0f03b6e1efd42b649a222007b717",
+      "node_modules/@modelcontextprotocol/node": "54655659015acd82c1034d541febad3f1ab58885129bc0ed9220257c4aa90a07",
+      "node_modules/@modelcontextprotocol/server": "d67b24bd2a808809bdf1a7a077b23f28fe158a5d0e040c07305b4f173550a140",
+      "node_modules/@opentelemetry/api": "26feb54622a5de151a0f9756cc2660a35cead291a44c732ab941765dda2b8b20",
+      "node_modules/@zaimokuza/dsh-acp-adapter": "fab90580eaad4ba7d5e6c0b05d7d998bb41a5111cbc9fcd414549adb26cc9287",
+      "node_modules/cross-spawn": "1b0951d52d07b25d80715ad372b6c524b66a86c34b7709acff0009b0eee8d9a0",
+      "node_modules/eventsource": "5aeed3a0e6f5e8093c227be693b5389de5e2ff1c48d487ea8314876dbf573138",
+      "node_modules/eventsource-parser": "9063c7a64e97f53a0597170457cd50ef11c598a6cca717873bf223c4262b8253",
+      "node_modules/hono": "ae5f6033afd7e155182c8fbd6dcbb31d0f25db9f6352cd6edce3a2271d10bfa4",
+      "node_modules/isexe": "75ac90816e8265b48507d8949472402b63c91e363069a53c2e1307920066b25c",
+      "node_modules/jose": "93ca586f3b2cdc10268044f50af4c6d3f8b7d409a14ac8327841602699ad7a52",
+      "node_modules/path-key": "35e2559b22bcc006597776b787d60a4bc70011429c36f5a1c1ea024a5aea0836",
+      "node_modules/pkce-challenge": "90216e92e1586dcbc8a56d0d3703b7ae885856c833b917c5dd798e5ba44fd224",
+      "node_modules/shebang-command": "41f1a1f84696ec461b55fdfc34e8ac891d8b0a818f49f5c6300dd244248ba3f5",
+      "node_modules/shebang-regex": "65170ff650f80a4421b637b9a6a03c94cd97d1de4a3ddcff10d4dac1127b82df",
+      "node_modules/undici": "2a298e571e341a59faba287bdb33eb75684d849f4c6a880ffacb516382165490",
+      "node_modules/which": "1557be6b771e6317546fe3c349acdc1a1b513975b738d0cd65cb118d9e992bdb",
+      "node_modules/yaml": "7a26ab95af05eb5856fc27ecc5a2ebfd209a578cc11dadb0a200d63330d7e2e6",
+      "node_modules/zod": "ce4d0f18e94cc4183666ed4032916050e495826daaf89d662dfeb455323ef141"
+    },
+    "work-extras": {
+      "node_modules/@deepseek-ai/cosmokit": "9a54e32226f55922bd8d54defe3ee49df05b026e86dc91f0631b2b0c6332d001",
+      "node_modules/@deepseek-ai/schemastery": "c72049f148ddcacab2b6cdc066220bba11248dcb6f1939b3541c16eef1971c77",
+      "node_modules/@michengai/dsh-btw": "044946cf1063e4263c5a121df85f71e42f37eb4ab6769e322487150918915f7c",
+      "node_modules/@michengai/dsh-codex-pet": "0fc8e026a0d1fe29924418f568728246f72f8a3142cb6f1a5cd6e31dda96a725",
+      "node_modules/@standard-schema/spec": "b2511e06db7ac642dcd65f301c43cd6b58c557db0115c6f1fcee6f0711c2a406",
+      "node_modules/argparse": "c20a2e6bc2b1f6f9c7213db4147c8446e72f00b2776da20ddb747ec0bcb04770",
+      "node_modules/dsh-rewind-plugin": "a3214c8179ed9bf6e6f5341533be350e28247e8592a8e956c28664e96eb766d7",
+      "node_modules/dsh-usage-panel": "b5495e68ac70239b546a4a0e717b10836676584402f673712524038cb3a29eb1",
+      "node_modules/dshmarket": "a3cfd9a2f47dbc777978b97974ccb13670826b10d72571e5b5f92f0e1bc8afd1",
+      "node_modules/js-yaml": "469e357e5457256f664ed4047a6ec1d1a9229cbab785832d22238c703912a9a1",
+      "node_modules/undici": "c612e8983f0ec23c6063e4f4740eff283cdf4174b3e5b114238ede32691c1843",
+      "node_modules/zod": "4410c3ad38e72a8f3f730856d1056ba662dd1bf306b53e48b5a4c0f3ee3152de"
+    }
+  },
+  "rulepack": {
+    "version": "0.18.0",
+    "revision": "626442cd857ec298c979c040608d01aba1ff061d",
+    "sha256": "9cb46f841d122049fde00962065b9cb81ba8572a02a53e8947682efd29e21065"
+  }
+}

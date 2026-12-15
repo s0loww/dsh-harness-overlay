@@ -1,0 +1,12 @@
+{
+  "name": "work-extras",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@michengai/dsh-btw": "1.4.8",
+    "@michengai/dsh-codex-pet": "1.1.7",
+    "dsh-rewind-plugin": "0.28.0",
+    "dsh-usage-panel": "0.2.3",
+    "dshmarket": "1.88.2"
+  }
+}

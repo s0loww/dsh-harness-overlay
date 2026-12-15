@@ -95,11 +95,21 @@ window.__ModuleLoader__.load({ id: 'airules-dsh-providers-settings', factory: re
     const modelList = id => providerModels(id).length ? h('div', null, h('h4', null, 'Доступные модели'), h('p', { className: 'airulesProviderModelList' }, providerModels(id).map(model => model.name || model.displayName || model.id).join(' · '))) : null
     React.useEffect(() => {
       let current = true
-      const refresh = async () => { try { const answer = await ctx.remote.session.modelCatalog(); if(current){if(answer.ok&&Array.isArray(answer.value?.groups)){setGroups(answer.value.groups);setCatalogStatus('ready')}else setCatalogStatus('error')} } catch {if(current)setCatalogStatus('error')} }
+      const refresh = async () => {
+        try {
+          const answer = await (api.catalog ? api.catalog() : ctx.remote.session.modelCatalog())
+          if (!current) return
+          if (answer.ok && Array.isArray(answer.value?.groups)) {
+            setGroups(answer.value.groups)
+            setCatalogStatus('ready')
+          } else setCatalogStatus('error')
+        } catch { if (current) setCatalogStatus('error') }
+      }
       void refresh()
-      const dispose = ctx.remote.$on('llm/adapters-updated', refresh)
-      return () => { current = false; dispose() }
-    }, [ctx, refreshNonce])
+      const disposeAdapters = ctx.remote.$on('llm/adapters-updated', refresh)
+      const disposeModels = api.catalog ? ctx.remote.$on('llm/models-updated', refresh) : null
+      return () => { current = false; disposeAdapters(); disposeModels?.() }
+    }, [ctx, api.catalog, refreshNonce])
     return h('section', { className: 'airulesProviders', 'aria-label': 'Провайдеры и модели' },
       h('h2', null, 'Провайдеры и модели'), h('p', null, 'Подписки, аккаунты и API. Раскройте провайдера для подключения и настройки моделей. Состояние входа проверяется в его карточке.'),
       h('div', { className: 'airulesProvidersToolbar' }, h('input', { type: 'search', value: query, placeholder: 'Поиск провайдера или модели', 'aria-label': 'Поиск провайдера или модели', onChange: event => setQuery(event.target.value) }),

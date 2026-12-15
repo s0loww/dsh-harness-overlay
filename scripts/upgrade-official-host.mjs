@@ -4,6 +4,7 @@ import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {resolve,join,dirname,relative,isAbsolute,sep,parse,basename} from 'node:path'
 import {fileURLToPath} from 'node:url'
+import {setTimeout as delay} from 'node:timers/promises'
 import {verifyOfficialDesktop} from '../src/targets/official-desktop/target.mjs'
 import {verifyUiArtifact} from '../installer/official-ui/common.mjs'
 import {verifyPolicyArtifact} from '../installer/official-policy/common.mjs'
@@ -14,6 +15,7 @@ import {assertDesktopStopped} from '../installer/official-live/process-guard.mjs
 import {canonical,sameState,targetState,pathKind,sha256} from '../installer/fs-state.mjs'
 import {sealReceipt,verifyReceiptIntegrity} from '../installer/receipt.mjs'
 import {pruneUpdateDirectories} from '../installer/update-retention.mjs'
+import {PLUGIN_SETTINGS_PACKAGES} from '../src/settings-shell/bind-0302.mjs'
 
 const REPO=resolve(fileURLToPath(new URL('..',import.meta.url)))
 export const HOST_UPGRADE_ROOT=join(REPO,'var/host-upgrade-transactions')
@@ -99,6 +101,62 @@ export async function buildHostUpgradePlan(options){
  freeze(plan);approvedPlans.add(plan);return plan
 }
 
+/** Local upgrade from a reviewed profile export. Copy only its attested
+ * packages and patch, keeping the live profile's data and other files. */
+export async function buildLocalHostUpgradePlan(options){
+ const install=absolute(options.oldInstallRoot),home=absolute(options.homeRoot),electron=absolute(options.electronUserDataRoot)
+ const next=absolute(options.newInstallRoot),transaction=absolute(options.transactionRoot),sourceProfile=absolute(options.stagedProfileRoot)
+ const paths={install,home,electronUserData:electron,newInstall:next,profile:join(home,'profiles/desktop'),transaction}
+ if(dirname(transaction)!==HOST_UPGRADE_ROOT||await pathKind(transaction)!=='missing')fail('HOST_UPGRADE_TRANSACTION_PATH_INVALID')
+ const roots=[install,home,electron,next,transaction,sourceProfile]
+ for(let i=0;i<roots.length;i++)for(let j=i+1;j<roots.length;j++)if(overlap(roots[i],roots[j]))fail('HOST_UPGRADE_ROOTS_OVERLAP')
+ for(const root of roots)await noLinks(root)
+ const oldLock=absolute(options.oldReleaseLockPath),newLock=absolute(options.newReleaseLockPath)
+ const oldTarget=target((await verifyOfficialDesktop({installRoot:install,releaseLockPath:oldLock})).lock)
+ const newTarget=target((await verifyOfficialDesktop({installRoot:next,releaseLockPath:newLock})).lock)
+ if(oldTarget.hostVersion!=='0.2.2-rc.1'||newTarget.hostVersion!=='0.3.0-rc.2')fail('HOST_UPGRADE_LOCAL_TARGET_UNSUPPORTED')
+ const manifestPath=absolute(options.localProfileManifestPath);await noLinks(manifestPath)
+ const manifestBytes=await readFile(manifestPath),manifest=JSON.parse(manifestBytes)
+ if(sha256(manifestBytes)!==options.localProfileManifestSha256||manifest.hostVersion!==newTarget.hostVersion||manifest.profile!==sourceProfile||
+    manifest.targetProfile!==undefined&&manifest.targetProfile!==paths.profile||!Array.isArray(manifest.packages))fail('HOST_UPGRADE_LOCAL_MANIFEST_INVALID')
+ const previousReceiptPath=absolute(options.previousReceiptPath),base=await json(previousReceiptPath)
+ const previous=await readLiveUpdateReceipt({previousReceiptPath,paths:{install,profile:paths.profile,backup:transaction},target:oldTarget,packageNames:base.artifactPackageNames})
+ const inventoryNames=PLUGIN_SETTINGS_PACKAGES.map(name=>'@deepseek-ai/'+name)
+ const addonNames=new Set(['@michengai/dsh-btw','@michengai/dsh-codex-pet','dsh-rewind-plugin','dshmarket','dsh-usage-panel',...inventoryNames])
+ const names=new Set()
+ const operations=[]
+ for(const record of manifest.packages){
+  const {name}=record
+  if(!PACKAGE.test(name??'')||names.has(name)||(!base.artifactPackageNames.includes(name)&&!addonNames.has(name))||name===NESTED_ZOD)fail('HOST_UPGRADE_LOCAL_PACKAGE_INVALID')
+  names.add(name)
+  const targetRelative=`node_modules/${name}`,source=join(sourceProfile,targetRelative),destination=join(paths.profile,targetRelative)
+  await noLinks(source);await noLinks(destination)
+  const [before,after]=await Promise.all([targetState(destination),targetState(source)])
+  const canAdd=inventoryNames.includes(name)&&before.type==='missing'
+  if(!canAdd&&before.type!=='directory'||after.type!=='directory'||(before.digest??null)!==record.before||after.digest!==record.after)fail('HOST_UPGRADE_LOCAL_PACKAGE_DRIFT')
+  if(name==='airules-dsh-rulepack'){
+   const rules=await json(join(source,'manifest.json'))
+   if(rules.package?.id!==name||rules.package.version!=='0.18.0'||rules.mcp?.mode!=='logical-only')fail('HOST_UPGRADE_LOCAL_RULEPACK_INVALID')
+  }else if((await json(join(source,'package.json'))).name!==name||!canAdd&&(await json(join(destination,'package.json'))).name!==name)fail('HOST_UPGRADE_LOCAL_PACKAGE_IDENTITY_INVALID')
+  operations.push({type:name===STORAGE_DOMAIN?'copy-directory-with-nested-dependency':'copy-directory',package:name,source,targetRelative,before,after,localProfileCopy:true,userAddon:addonNames.has(name)})
+ }
+ if([...previous.owned.keys()].some(name=>!names.has(name)))fail('HOST_UPGRADE_LOCAL_PACKAGE_MISSING')
+ const targetRelative='cordis.patch.yml',source=join(sourceProfile,targetRelative),destination=join(paths.profile,targetRelative)
+ const [beforePatch,afterPatch,content]=await Promise.all([targetState(destination),targetState(source),readFile(source,'utf8')])
+ if(beforePatch.sha256!==manifest.patch?.before||afterPatch.sha256!==manifest.patch?.after||sha256(Buffer.from(content))!==afterPatch.sha256)fail('HOST_UPGRADE_LOCAL_PATCH_DRIFT')
+ operations.push({type:'merge-cordis',targetRelative,before:beforePatch,after:afterPatch,content})
+ const before={install:await targetState(install),home:await targetState(home),electronUserData:await targetState(electron)},newInstallState=await targetState(next)
+ if(Object.values(before).some(row=>row.type!=='directory')||newInstallState.type!=='directory')fail('HOST_UPGRADE_FULL_SNAPSHOT_REQUIRED')
+ const owned=operations.filter(row=>row.package&&!row.userAddon).map(row=>row.package).sort()
+ const {dependencyResolution}=base
+ const newOwnership={artifactPackageNames:base.artifactPackageNames,packageNames:owned,dependencyResolution:{...dependencyResolution,verifiedNoops:(dependencyResolution.verifiedNoops??[]).filter(row=>!owned.includes(row.package))}}
+ const evidence={path:manifestPath,sha256:sha256(manifestBytes)}
+ const plan={schemaVersion:1,status:'ready-shadow-only',liveApplySupported:false,paths,oldTarget,newTarget,
+  oldReleaseLock:{path:oldLock,sha256:sha256(await readFile(oldLock))},newReleaseLock:{path:newLock,sha256:sha256(await readFile(newLock))},
+  previousReceipt:{path:previous.receiptFile,sha256:previous.sha256},before,newInstallState,operations,newOwnership,artifacts:{localProfile:evidence}}
+ freeze(plan);approvedPlans.add(plan);return plan
+}
+
 async function protect(directory,{existing=false}={}){
  if(!existing)await mkdir(directory,{recursive:false,mode:0o700})
  if(process.platform!=='win32'){await chmod(directory,0o700);return {kind:'mode',mode:'0700'}}
@@ -136,7 +194,11 @@ export async function stageHostUpgradeShadow(plan){
   if(operation.type==='merge-cordis')await writeFile(destination,operation.content,'utf8')
   else{
    if(operation.before.type!=='missing'){if(!previouslyOwned(plan,operation)||!resolve(destination).startsWith(resolve(shadowProfile)+sep)||operation.targetRelative!==`node_modules/${operation.package}`)fail('HOST_UPGRADE_REMOVAL_NOT_OWNED');await noLinks(destination);await rm(destination,{recursive:true,force:false})}
-   if(operation.type!=='remove-owned-package'){await mkdir(dirname(destination),{recursive:true});await stagePackage(operation,destination)}
+   if(operation.type!=='remove-owned-package'){
+    await mkdir(dirname(destination),{recursive:true})
+    if(operation.localProfileCopy)await copyExact(operation.source,destination,operation.after)
+    else await stagePackage(operation,destination)
+   }
   }
   if(!sameState(await targetState(destination),operation.after))fail('HOST_UPGRADE_SHADOW_AFTER_MISMATCH')
  }
@@ -334,6 +396,15 @@ async function recoverRoots(rows,journalPath,base){
  await journal(journalPath,{...base,status:errors.length?'recovery-failed':'recovered',roots:rows})
  if(errors.length)throw new AggregateError(errors,'HOST_UPGRADE_RECOVERY_FAILED')
 }
+async function renameStagedRoot(stage,live){
+ for(let attempt=0;;attempt++){
+  try{await rename(stage,live);return}
+  catch(error){
+   if(process.platform!=='win32'||attempt===5||!['EPERM','EBUSY','EACCES'].includes(error.code)||await pathKind(live)!=='missing')throw error
+   await delay(100*2**attempt)
+  }
+ }
+}
 async function swapThreeRoots({paths,sources,before,after,attemptRoot,kind,faultAt,fixtureCrashAt}){
  faultAllowed(paths,faultAt)
  faultAllowed(paths,fixtureCrashAt)
@@ -353,7 +424,7 @@ async function swapThreeRoots({paths,sources,before,after,attemptRoot,kind,fault
    if(!sameState(await targetState(row.live),row.before))fail('HOST_UPGRADE_SOURCE_DRIFT')
    if(row.before.type!=='missing'){await rename(row.live,row.displaced);await protect(row.displaced,{existing:true})}
    row.phase='old-displaced';await journal(journalPath,{...base,status:'swapping',roots:rows})
-   if(row.stage)await rename(row.stage,row.live)
+   if(row.stage)await renameStagedRoot(row.stage,row.live)
    row.phase='installed';await journal(journalPath,{...base,status:'swapping',roots:rows})
    if(faultAt===index+1)fail('HOST_UPGRADE_FIXTURE_FAULT')
    if(fixtureCrashAt===index+1)fail('HOST_UPGRADE_FIXTURE_CRASH')
@@ -481,7 +552,7 @@ export async function emitHostOwnershipAnchor(receiptPath,options={}){
   await stoppedForTransaction(p);await verifyOfficialDesktop({installRoot:p.install,releaseLockPath:receipt.newReleaseLock.path})
   const ownership=receipt.newOwnership
   if(!ownership||!Array.isArray(ownership.packageNames)||!Array.isArray(ownership.artifactPackageNames))fail('HOST_UPGRADE_ANCHOR_OWNERSHIP_INVALID')
-  const expected=receipt.operations.filter(row=>row.type!=='remove-owned-package'),records=[]
+  const expected=receipt.operations.filter(row=>row.type!=='remove-owned-package'&&!row.userAddon),records=[]
   if(canonical(expected.filter(row=>row.package).map(row=>row.package).sort())!==canonical(ownership.packageNames))fail('HOST_UPGRADE_ANCHOR_OWNERSHIP_INVALID')
   for(const row of expected){
    if(row.targetRelative!=='cordis.patch.yml'&&row.targetRelative!==`node_modules/${row.package}`)fail('HOST_UPGRADE_ANCHOR_OWNERSHIP_INVALID')
@@ -537,4 +608,4 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  console.log(JSON.stringify(shadow?await stageHostUpgradeShadow(plan):{status:plan.status,liveApplySupported:false,oldTarget:plan.oldTarget,newTarget:plan.newTarget,operations:plan.operations.length,transactionRoot:plan.paths.transaction},null,2))
 }
 
-export {layers as verifyHostUpgradeLayers}
+export {layers as verifyHostUpgradeLayers,protect as createPrivateHostDirectory}

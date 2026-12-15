@@ -1,0 +1,8 @@
+{
+  "name": "acp-next",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@zaimokuza/dsh-acp-adapter": "0.3.0-rc.2.1"
+  }
+}

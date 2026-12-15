@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 
 export const HARNESS_REPOSITORY = 'https://github.com/s0loww/dsh-harness-overlay.git'
 export const RELEASE_MANIFEST = '.dsh-release.json'
+const SUPPORTED_HOSTS = new Set(['0.2.2-rc.1', '0.3.0-rc.2'])
 const HASH = /^[a-f0-9]{64}$/u, COMMIT = /^[a-f0-9]{40}$/u, VERSION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/u
 const MAX_ZIP = 512 * 1024 * 1024, MAX_EXPANDED = 1024 * 1024 * 1024
 const fail = code => { throw Error(code) }
@@ -49,7 +50,7 @@ function repository(value = HARNESS_REPOSITORY) {
 }
 export function validateRelease(value, { expectedRepository = HARNESS_REPOSITORY, expectedCommit } = {}) {
   keys(value, ['schemaVersion', 'kind', 'version', 'commit', 'repository', 'hostVersion', 'paths', 'manifests', 'asset'])
-  if (value.schemaVersion !== 1 || value.kind !== 'airules-dsh-release' || !VERSION.test(value.version ?? '') || !COMMIT.test(value.commit ?? '') || typeof value.repository !== 'string' || value.hostVersion !== '0.2.2-rc.1' || repository(value.repository).url !== repository(expectedRepository).url || (expectedCommit !== undefined && value.commit !== expectedCommit)) fail('UPDATE_MANIFEST_INVALID')
+  if (value.schemaVersion !== 1 || value.kind !== 'airules-dsh-release' || !VERSION.test(value.version ?? '') || !COMMIT.test(value.commit ?? '') || typeof value.repository !== 'string' || !SUPPORTED_HOSTS.has(value.hostVersion) || repository(value.repository).url !== repository(expectedRepository).url || (expectedCommit !== undefined && value.commit !== expectedCommit)) fail('UPDATE_MANIFEST_INVALID')
   keys(value.paths, ['uiArtifactRoot', 'policyArtifactRoot', 'releaseLockPath', 'candidateRoot'])
   for (const name of ['uiArtifactRoot', 'policyArtifactRoot', 'releaseLockPath']) portable(value.paths[name])
   if (value.paths.candidateRoot !== undefined) portable(value.paths.candidateRoot)

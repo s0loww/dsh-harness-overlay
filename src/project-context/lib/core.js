@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { readFile, writeFile, lstat, mkdir, rename, rm, realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, resolve } from 'node:path'
+import { inspectColdSession0302 } from './native-session.js'
 
 const fail = code => { throw new Error(code) }
 const modes = ['read-only', 'workspace-write', 'danger-full-access']
@@ -42,7 +43,13 @@ export async function inspectSession(ctx, id, { signal } = {}) {
   const agent = ctx.agents?.get(id), session = agent?.session ?? ctx.sessions?.get(id)
   let header = session?.header, policy, preset
   if (session) { preset = agent ? ctx.agentPresets.composedPreset(agent.ctx) : ctx.sessionProjections.stateOf(session, 'agentPreset') ?? header.agentPreset; policy = ctx.sandboxPolicy.resolve({ session }) }
-  else {
+  else if (typeof ctx.sessionProjections.restore !== 'function') {
+    const restored = await inspectColdSession0302(ctx, id, { signal })
+    if (restored.mode !== null && !modes.includes(restored.mode)) fail('PROJECT_NATIVE_POLICY_REQUIRED')
+    header = restored.header
+    preset = restored.preset
+    policy = restored.policy
+  } else {
     const info = await ctx.sessionPersistence.stat(id); signal?.throwIfAborted()
     if (info?.header?.id !== id || info.eventCount > 20000 || info.sizeBytes > 32 * 1024 * 1024) fail('PROJECT_EXECUTOR_UNAVAILABLE')
     const reader = await ctx.sessionPersistence.open(id, 'read')

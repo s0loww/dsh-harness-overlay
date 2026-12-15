@@ -106,16 +106,22 @@ function verifyRegistryAfter(snapshot,host){
 async function verifyBridge(snapshot,host,ops,options){
  const row=snapshot.registry.find(row=>row.hive==='CurrentUser'&&row.view==='Registry64'&&row.subkey===`Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${GUID}`)
  const path=join(host.paths.install,'Uninstall DeepSeek Harness.exe'),uninstall=value(row,'UninstallString')
- if(!row?.tree?.exists||value(row,'DisplayVersion')!==host.oldTarget.hostVersion||normalized(value(row,'InstallLocation')??'')!==normalized(host.paths.install)||typeof uninstall!=='string')fail('WINDOWS_FINALIZATION_OLD_REGISTRY_ROOT_MISMATCH')
- const parsed=uninstall.match(/^"([^"]+)"\s+\/currentuser\s*$/iu)
- if(!parsed||normalized(parsed[1])!==normalized(path))fail('WINDOWS_FINALIZATION_OLD_UNINSTALL_COMMAND_MISMATCH')
+ const entries=snapshot.registry.filter(record=>record.subkey.endsWith(`\\Uninstall\\${GUID}`))
+ const unregistered=options.allowUnregisteredInstall===true&&entries.length===4&&entries.every(record=>record.tree?.exists===false)
+ if(!unregistered){
+  if(!row?.tree?.exists||value(row,'DisplayVersion')!==host.oldTarget.hostVersion||normalized(value(row,'InstallLocation')??'')!==normalized(host.paths.install)||typeof uninstall!=='string')fail('WINDOWS_FINALIZATION_OLD_REGISTRY_ROOT_MISMATCH')
+  const parsed=uninstall.match(/^"([^"]+)"\s+\/currentuser\s*$/iu)
+  if(!parsed||normalized(parsed[1])!==normalized(path))fail('WINDOWS_FINALIZATION_OLD_UNINSTALL_COMMAND_MISMATCH')
+ }
  const old=host.before.install.files?.['Uninstall DeepSeek Harness.exe'],state=await regular(path)
  if(!old||!sameState(state,{type:'file',...old}))fail('WINDOWS_FINALIZATION_OLD_UNINSTALLER_BYTES_MISMATCH')
  const signature=await ops.signature(path),thumb=options.expectedBridgeSignerThumbprint??options.expectedSignerThumbprint
  if(signature.status!=='Valid'||signature.thumbprint?.toUpperCase()!==thumb?.toUpperCase())fail('WINDOWS_FINALIZATION_OLD_UNINSTALLER_SIGNATURE_MISMATCH')
- return {path,state,signature,registry:{hive:row.hive,view:row.view,subkey:row.subkey}}
+ return {path,state,signature,registry:unregistered?null:{hive:row.hive,view:row.view,subkey:row.subkey}}
 }
-export function installerArguments(install){return ['--updated','/S','/currentuser','/D='+safePath(install)]}
+export function installerArguments(install,{registered=true}={}){
+ return [...registered?['--updated']:[],'/S','/currentuser','/D='+safePath(install)]
+}
 
 /** The actual official installer is the final Windows integration phase. */
 export async function runVerifiedOfficialInstallerAndFinalize(receiptPath,options={}){
@@ -141,7 +147,7 @@ export async function runVerifiedOfficialInstallerAndFinalize(receiptPath,option
   if(await sha512(stagedInstaller)!==options.expectedSha512)fail('WINDOWS_FINALIZATION_INSTALLER_SHA512_MISMATCH')
   const stagedSignature=await ops.signature(stagedInstaller)
   if(stagedSignature.status!=='Valid'||stagedSignature.thumbprint?.toUpperCase()!==options.expectedSignerThumbprint.toUpperCase())fail('WINDOWS_FINALIZATION_INSTALLER_SIGNATURE_MISMATCH')
-  const args=installerArguments(host.paths.install),journalPath=join(host.paths.transaction,'windows-installer-intent.json')
+  const args=installerArguments(host.paths.install,{registered:bridge.registry!==null}),journalPath=join(host.paths.transaction,'windows-installer-intent.json')
   const intent={schemaVersion:1,status:'official-installer-starting',startedAt:new Date().toISOString(),hostReceipt:{path:safePath(receiptPath),sha256:sha256(await readFile(receiptPath))},osBefore:{path:safePath(options.osBeforePath),sha256:sha256(await readFile(options.osBeforePath))},bridge,installer:{path:stagedInstaller,sourcePath:installer,sha512:options.expectedSha512,signature:stagedSignature,args,windowsVerbatimArguments:true},paths:host.paths}
   await publish(journalPath,intent)
   let result,error,afterOS,after,uninstaller

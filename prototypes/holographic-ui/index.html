@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DSH · Голографический обзор</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="demo.js" defer></script>
+</head>
+<body>
+  <div class="scenery" aria-hidden="true"></div>
+  <header class="topbar">
+    <a class="brand" href="#overview"><span class="brand-mark" aria-hidden="true"></span><span>DSH <small>РАБОЧАЯ СТАНЦИЯ</small></span></a>
+    <nav aria-label="Разделы обзора"><a href="#overview">Обзор</a><a href="#graph">Граф</a><a href="#gates">Гейты</a><a href="#runs">История</a></nav>
+    <div class="top-actions"><span class="demo-tag" title="Все задачи и показатели на экране учебные">ДЕМО</span><button id="mode" type="button" aria-pressed="false">Операционный режим</button></div>
+  </header>
+
+  <main id="overview">
+    <div id="dashboard">
+      <div class="workspace">
+        <div><p class="eyebrow">РАБОЧАЯ ОБЛАСТЬ <span> / </span> DEV</p><h1><button id="project-picker" aria-haspopup="dialog" type="button"><span id="project-title">Бизнес-логика</span> <span class="project-chevron" aria-hidden="true">⌄</span></button></h1></div>
+        <div class="workspace-actions">
+          <label class="scenario-control">Сценарий демо<select id="scenario"><option value="running">Исполнение</option><option value="approval">Запрос решения</option><option value="blocked">Блокировка</option><option value="offline">Потеря связи</option><option value="done">Завершение</option><option value="idle">Ожидание</option></select></label>
+          <button id="background" type="button" aria-pressed="true">Фон</button>
+        </div>
+      </div>
+
+      <div class="dashboard-grid">
+        <aside class="left-column" aria-label="Текущий цикл и гейты">
+          <section class="panel cycle" aria-labelledby="cycle-title">
+            <h2 id="cycle-title"><span class="panel-icon" aria-hidden="true">⟲</span>Текущий цикл</h2>
+            <p class="cycle-name">Проверка заполнения договора</p><p class="muted" id="cycle-state">Реализация и проверки</p>
+            <div class="progress-track" aria-hidden="true"><span id="cycle-bar"></span></div>
+            <p id="cycle-count" class="small muted"></p>
+          </section>
+          <section class="panel" aria-labelledby="queue-title"><h2 id="queue-title"><span class="panel-icon" aria-hidden="true">▤</span>Очередь задач</h2><div id="queue" class="queue"></div></section>
+          <section class="panel" id="gates" aria-labelledby="gates-title"><h2 id="gates-title"><span class="panel-icon" aria-hidden="true">◇</span>Системные гейты</h2><ul id="gate-list" class="gate-list"></ul></section>
+        </aside>
+
+        <div class="center-column">
+          <section class="reactor" id="reactor" data-state="running" aria-label="Состояние оркестратора">
+            <div class="reactor-label"><span class="eyebrow">ОРКЕСТРАТОР</span><strong id="core-state" role="status"></strong><span id="core-detail" class="muted"></span></div>
+            <div class="orb-scene" aria-hidden="true"><div class="orb-halo"></div><canvas id="orb" width="520" height="440"></canvas><span class="orb-emblem"></span><div class="pedestal"></div></div>
+            <div class="reactor-meta"><span class="eyebrow">АКТИВНОСТЬ</span><strong id="agent-count"></strong><span id="agent-total" class="muted"></span></div>
+            <button class="chat-trigger" id="open-chat" type="button" aria-controls="chat" aria-expanded="false"><span aria-hidden="true">◈</span> Открыть чат <span id="chat-indicator" class="chat-indicator" hidden></span></button>
+          </section>
+
+          <section class="panel graph-panel" id="graph" aria-labelledby="graph-title">
+            <div class="section-heading"><h2 id="graph-title"><span class="panel-icon" aria-hidden="true">◇</span>Граф исполнения</h2><span class="small muted">Зависимости задач</span></div>
+            <div id="graph-scroll" class="graph-scroll" tabindex="0" aria-label="Граф задач. На узком экране прокручивается горизонтально"><div id="graph-grid" class="graph-grid"><canvas id="edges" aria-hidden="true"></canvas></div></div>
+            <div class="graph-detail" id="graph-detail" aria-live="polite"></div>
+          </section>
+
+          <section class="panel" aria-labelledby="agents-title"><h2 id="agents-title"><span class="panel-icon" aria-hidden="true">♙</span>Агенты запуска</h2><div id="agents" class="agents"></div></section>
+        </div>
+
+        <aside class="right-column" aria-label="Прогресс, проверки и история">
+          <section class="panel" aria-labelledby="progress-title">
+            <h2 id="progress-title"><span class="panel-icon" aria-hidden="true">◴</span>Прогресс цикла</h2>
+            <div class="progress-card"><div id="progress-ring" class="progress-ring"><strong id="progress-value"></strong></div><div><strong id="progress-label"></strong><p class="small muted">Завершённые задачи</p></div></div>
+          </section>
+          <section class="panel" aria-labelledby="quality-title"><h2 id="quality-title"><span class="panel-icon" aria-hidden="true">⌁</span>Проверки</h2><ul id="checks" class="data-list"></ul></section>
+          <section class="panel" aria-labelledby="resources-title"><h2 id="resources-title"><span class="panel-icon" aria-hidden="true">▱</span>Ресурсы</h2><ul class="data-list"><li><span>Токены сессии</span><strong>Нет данных</strong></li><li><span>Квота подписки</span><strong>Нет данных</strong></li><li><span>Стоимость API</span><strong>Нет данных</strong></li></ul></section>
+          <section class="panel" id="runs" aria-labelledby="runs-title"><h2 id="runs-title"><span class="panel-icon" aria-hidden="true">◷</span>История запусков</h2><ul class="history"><li><time>20:24</time><span>Проверка договора<small id="run-state"></small></span></li><li><time>19:08</time><span>Статический анализ<small>Завершён</small></span></li><li><time>18:36</time><span>Подготовка спецификации<small>Завершена</small></span></li></ul></section>
+        </aside>
+      </div>
+    </div>
+
+    <section id="chat" class="chat panel" aria-labelledby="chat-title" data-view="closed" hidden>
+      <header class="chat-header"><div><h2 id="chat-title">Чат запуска</h2><p class="small muted">Проверка заполнения договора · Демо</p></div><div class="chat-actions"><button id="expand-chat" type="button" aria-label="На весь экран" title="На весь экран">↗</button><button id="close-chat" type="button" aria-label="Свернуть чат" title="Свернуть чат">×</button></div></header>
+      <p id="chat-notice" class="chat-notice" role="status" hidden></p>
+      <div id="messages" class="messages" role="log" aria-label="Сообщения чата" tabindex="0">
+        <article class="message"><p class="message-author">Оркестратор · Демо</p><p>В этом запуске проверяем подстановку договора при заполнении документа. Откройте узел графа, чтобы увидеть его роль и зависимости.</p><pre><code>Если Не ЗначениеЗаполнено(Договор) Тогда
+    Возврат;
+КонецЕсли;</code></pre></article>
+      </div>
+      <form id="composer" class="composer"><label for="draft" class="sr-only">Сообщение</label><textarea id="draft" rows="2" placeholder="Сообщение для демо-чата"></textarea><button id="send" type="submit">Отправить <span aria-hidden="true">↑</span></button></form>
+    </section>
+  </main>
+
+  <footer class="statusbar"><span>Прототип интерфейса · учебные данные</span><span id="footer-state">DSH · Демонстрация</span></footer>
+  <dialog id="project-dialog" aria-labelledby="project-dialog-title">
+    <div class="section-heading"><h2 id="project-dialog-title">Проект и чат · Демо</h2><button id="project-dialog-close" type="button" aria-label="Закрыть выбор проекта и чата">×</button></div>
+    <div class="project-dialog-columns"><div><h3>Проекты</h3><div id="demo-projects"></div></div><div><h3>Чаты</h3><div id="demo-chats"></div><button id="demo-new-chat" type="button">+ Новый чат</button></div></div>
+  </dialog>
+</body>
+</html>

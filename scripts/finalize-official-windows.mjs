@@ -58,6 +58,23 @@ async function readOSBefore(path,host){
 function validateSnapshotScope(snapshot,scope){
  if(!Array.isArray(snapshot.registry)||canonical(snapshot.registry.map(({hive,view,subkey})=>({hive,view,subkey})))!==canonical(scope.registry)||canonical(snapshot.shortcuts.map(row=>row.path))!==canonical(scope.shortcuts))fail('WINDOWS_FINALIZATION_SNAPSHOT_SCOPE_INVALID')
 }
+export async function verifyWindowsRollbackBackup(final,host){
+ const transaction=host.paths.transaction
+ const before=await readOSBefore(final.osBefore.path,host)
+ if(sha256(await readFile(final.osBefore.path))!==final.osBefore.sha256)fail('WINDOWS_FINALIZATION_RECEIPT_LINK_MISMATCH')
+ validateSnapshotScope(before.snapshot,before.scope);validateSnapshotScope(final.afterOS,before.scope)
+ for(const row of final.afterOS.shortcuts)if(row.state.type==='file'){
+  const backup=resolve(transaction,row.backup)
+  if(!underneath(transaction,backup))fail('WINDOWS_FINALIZATION_SHORTCUT_BACKUP_INVALID')
+  await noLinks(backup)
+  if(!sameState(await targetState(backup),row.state))fail('WINDOWS_FINALIZATION_SHORTCUT_BACKUP_INVALID')
+ }
+ for(const key of ['install','home','electronUserData']){
+  const bridge=join(transaction,'shadow',key)
+  await noLinks(bridge)
+  if(!sameState(await targetState(bridge),host.after[key]))fail('WINDOWS_FINALIZATION_BRIDGE_BACKUP_INVALID')
+ }
+}
 async function backupShortcutRows(snapshot,host,label){
  const directory=join(host.paths.transaction,label);await mkdir(directory,{recursive:true,mode:0o700})
  for(const row of snapshot.shortcuts)if(row.state.type==='file'){

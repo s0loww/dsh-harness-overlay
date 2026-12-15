@@ -13,6 +13,7 @@ import {stagePackage} from '../installer/official-live/apply.mjs'
 import {assertDesktopStopped} from '../installer/official-live/process-guard.mjs'
 import {canonical,sameState,targetState,pathKind,sha256} from '../installer/fs-state.mjs'
 import {sealReceipt,verifyReceiptIntegrity} from '../installer/receipt.mjs'
+import {pruneUpdateDirectories} from '../installer/update-retention.mjs'
 
 const REPO=resolve(fileURLToPath(new URL('..',import.meta.url)))
 export const HOST_UPGRADE_ROOT=join(REPO,'var/host-upgrade-transactions')
@@ -186,6 +187,114 @@ async function boundTransaction(receiptPath,options,expectedStatus){
  return receipt
 }
 async function assertStates(paths,states){for(const key of KEYS)if(!sameState(await targetState(paths[key]),states[key]))fail('HOST_UPGRADE_SOURCE_DRIFT')}
+
+const retentionMarker='retention-ready.json'
+const swapAttempt=/^(?:apply|rollback|root-restore|windows-rollback)-[0-9a-f-]{36}$/u
+function belongsToHost(record,paths) {
+ return verifyReceiptIntegrity(record)&&KEYS.every(key=>record.paths?.[key]===paths[key])
+}
+async function optionalJson(path) {
+ await noLinks(path)
+ return await pathKind(path)==='file'?json(path):null
+}
+function swapCopies(journal,paths) {
+ if(!['swapped','recovered'].includes(journal.status)||journal.roots?.length!==KEYS.length||
+    new Set(journal.roots.map(row=>row.key)).size!==KEYS.length) fail('HOST_UPGRADE_CLEANUP_UNSETTLED')
+ const entries=[]
+ for(const row of journal.roots){
+  if(!KEYS.includes(row.key)||row.live!==paths[row.key])fail('HOST_UPGRADE_CLEANUP_SCOPE')
+  const parent=dirname(row.live),name=basename(row.live)
+  for(const [field,suffix] of [['displaced','previous'],['stage','next'],['failed',null]]){
+   const path=row[field]
+   if(!path)continue
+   const leaf=basename(path)
+   const sibling=leaf.match(/^\.airules-host-[0-9a-f-]{36}-([A-Za-z]+)-(previous|next)$/u)
+   const failedPrefix=name+'.airules-failed-'
+   const valid=suffix
+     ? sibling?.[1]===row.key&&sibling[2]===suffix
+     : leaf.startsWith(failedPrefix)&&/^[0-9a-f-]{36}$/u.test(leaf.slice(failedPrefix.length))
+   if(dirname(path)!==parent||!valid)fail('HOST_UPGRADE_CLEANUP_SCOPE')
+   entries.push({path,parent})
+  }
+ }
+ return entries
+}
+async function hostRetention(receipt,anchorPath,finalization) {
+ const paths=receipt.paths,transaction=paths.transaction
+ if(!finalization&&await pathKind(join(transaction,'windows-installer-intent.json'))!=='missing')fail('HOST_UPGRADE_CLEANUP_UNSETTLED')
+ const before=Object.fromEntries(KEYS.map(key=>[key,join(transaction,'before',key)]))
+ await assertStates(before,receipt.before)
+ await verifyOfficialDesktop({installRoot:before.install,releaseLockPath:receipt.oldReleaseLock.path})
+ await assertStates(paths,finalization?.after??receipt.after)
+ if(finalization){
+  const {verifyWindowsRollbackBackup}=await import('./finalize-official-windows.mjs')
+  await verifyWindowsRollbackBackup(finalization,receipt)
+ }
+ const markerPath=join(transaction,retentionMarker)
+ const marker=await optionalJson(markerPath)
+ if(marker&&(!belongsToHost(marker,paths)||marker.anchorPath!==anchorPath))fail('HOST_UPGRADE_RETENTION_MARKER_INVALID')
+ const previous=await json(receipt.previousReceipt.path)
+ const predecessor=previous.metadata?.baseHostReceipt
+ const currentJournal=await latestJournal(receipt.swapJournal)
+ if(dirname(dirname(receipt.swapJournal))!==transaction||currentJournal.kind!=='host-upgrade'||currentJournal.status!=='swapped')fail('HOST_UPGRADE_CLEANUP_SCOPE')
+ const entries=swapCopies(currentJournal,paths)
+ if(!finalization)entries.push({path:join(transaction,'shadow'),parent:transaction})
+ if(finalization){
+  const installerCopy=dirname(finalization.installer.path)
+  if(dirname(installerCopy)===transaction&&/^official-installer-source-[0-9a-f-]{36}$/u.test(basename(installerCopy))){
+   entries.push({path:installerCopy,parent:transaction})
+  }
+ }
+ const pending=[],superseded=[]
+ for(const entry of await readdir(HOST_UPGRADE_ROOT,{withFileTypes:true})){
+  if(!entry.isDirectory()||entry.name.startsWith('.'))continue
+  const old=join(HOST_UPGRADE_ROOT,entry.name)
+  if(old===transaction||await pathKind(join(old,'live-mutation.lock'))!=='missing')continue
+  try{
+   const oldPath=join(old,'host-apply-receipt.json'),applied=await optionalJson(oldPath)
+   const record=applied??await optionalJson(join(old,'receipt.json'))
+   if(!belongsToHost(record,paths)||record.paths.transaction!==old||
+      record.status!==(applied?'host-applied':'shadow-ready-not-applied')||!((record.appliedAt??record.completedAt)<receipt.appliedAt))continue
+   const previousMarker=await optionalJson(join(old,retentionMarker))
+   let retired=belongsToHost(previousMarker,paths)&&previousMarker.status==='rollback-verified'
+   if(!retired&&predecessor?.path===oldPath)retired=predecessor.sha256===sha256(await readFile(oldPath))
+   const copies=[]
+   let recoveredApply=false
+   for(const attempt of (await readdir(old,{withFileTypes:true})).filter(row=>row.isDirectory()&&swapAttempt.test(row.name))){
+    const directory=join(old,attempt.name),completed=await optionalJson(join(directory,'receipt.json'))
+    if(belongsToHost(completed,paths)&&['host-rolled-back','windows-finalization-rolled-back'].includes(completed.status))retired=true
+    const journalPath=join(directory,'swap-journal.json')
+    if(await pathKind(journalPath)!=='missing'){
+     const journal=await latestJournal(journalPath)
+     if(!applied&&(journal.kind!=='host-upgrade'||journal.status!=='recovered'))fail('HOST_UPGRADE_CLEANUP_UNSETTLED')
+     recoveredApply||=journal.kind==='host-upgrade'&&journal.status==='recovered'
+     copies.push(...swapCopies(journal,paths))
+    }
+    else if(!belongsToHost(completed,paths)||completed.status!=='windows-finalization-rolled-back')fail('HOST_UPGRADE_CLEANUP_UNSETTLED')
+   }
+   const oldFinal=await optionalJson(join(old,'windows-finalization-receipt.json'))
+   if(!oldFinal&&await pathKind(join(old,'windows-installer-intent.json'))!=='missing')fail('HOST_UPGRADE_CLEANUP_UNSETTLED')
+   if(oldFinal?.status==='windows-finalization-failed'&&oldFinal.installer?.result?.unknown)fail('HOST_UPGRADE_CLEANUP_UNSETTLED')
+   if(retired||!applied&&recoveredApply)superseded.push({old,copies})
+  }catch(error){pending.push({path:old,code:error.code??'HOST_UPGRADE_CLEANUP_UNSETTLED'})}
+ }
+ if(!marker)await publishReceipt(markerPath,canonical(sealReceipt({schemaVersion:1,status:'rollback-verified',paths,anchorPath})))
+ const keep=[...KEYS.map(key=>paths[key]),join(transaction,'before'),anchorPath,receipt.previousReceipt.path,receipt.oldReleaseLock.path,receipt.newReleaseLock.path]
+ if(finalization)keep.push(join(transaction,'shadow'))
+ const result=await pruneUpdateDirectories(entries,keep)
+ for(const {old,copies} of superseded){
+  const removedCopies=await pruneUpdateDirectories(copies,keep)
+  result.removed.push(...removedCopies.removed)
+  result.pending.push(...removedCopies.pending)
+  if(removedCopies.pending.length)continue
+  const removedTransaction=await pruneUpdateDirectories([{path:old,parent:HOST_UPGRADE_ROOT}],keep)
+  result.removed.push(...removedTransaction.removed)
+  result.pending.push(...removedTransaction.pending)
+ }
+ result.pending.push(...pending)
+ if(result.pending.length)result.status='deferred'
+ return result
+}
 export async function assertAllDesktopInstancesStopped({platform=process.platform,query}={}){
  if(platform!=='win32')return
  let rows
@@ -383,19 +492,23 @@ export async function emitHostOwnershipAnchor(receiptPath,options={}){
   await mkdir(PROMOTION_BACKUPS_ROOT,{recursive:true});await noLinks(backup);await protect(backup)
   for(const row of records){const destination=join(backup,...row.backup.split('/'));await mkdir(dirname(destination),{recursive:true});await copyExact(join(p.profile,...row.target.split('/')),destination,row.before)}
   const baseHostReceipt={path:absolute(receiptPath),sha256:sha256(await readFile(receiptPath))}
-  let hostRollbackReceipt=baseHostReceipt,hostRollbackKind='base-host-transaction'
+  let hostRollbackReceipt=baseHostReceipt,hostRollbackKind='base-host-transaction',verifiedFinalization
   if(options.finalizationReceiptPath){
    const path=absolute(options.finalizationReceiptPath);await noLinks(path)
    if(dirname(path)!==p.transaction)fail('HOST_UPGRADE_FINALIZATION_RECEIPT_INVALID')
    const final=await json(path)
    if(!verifyReceiptIntegrity(final)||final.status!=='windows-finalized'||canonical(final.hostReceipt)!==canonical(baseHostReceipt)||!sameState(await targetState(p.install),final.after?.install))fail('HOST_UPGRADE_FINALIZATION_RECEIPT_INVALID')
+   verifiedFinalization=final
    hostRollbackReceipt={path,sha256:sha256(await readFile(path))};hostRollbackKind='official-windows-finalization'
   }
   const anchor=sealReceipt({schemaVersion:1,status:'applied',target:receipt.newTarget,installRoot:p.install,profileRoot:p.profile,backupRoot:backup,artifacts:receipt.artifacts,artifactPackageNames:ownership.artifactPackageNames,packageNames:ownership.packageNames,dependencyResolution:ownership.dependencyResolution,operations:records,cleanupPending:[],metadata:{anchorOnly:true,semantics:'new-host-owned-package-baseline-no-op-rollback',hostRollbackReceipt,hostRollbackKind,baseHostReceipt,previousOldHostReceipt:receipt.previousReceipt}})
   const output=join(backup,'receipt.json');await publishReceipt(output,canonical(anchor))
   // Exercise the unchanged ordinary ownership reader immediately.
   await readLiveUpdateReceipt({previousReceiptPath:output,paths:{install:p.install,profile:p.profile,backup:join(PROMOTION_BACKUPS_ROOT,'next-'+randomUUID())},target:receipt.newTarget,packageNames:ownership.artifactPackageNames})
-  return {status:'ownership-anchor-ready',receiptPath:output,anchorOnly:true,hostRollbackReceipt:hostRollbackReceipt.path,hostRollbackKind}
+  let retention
+  try{retention=await hostRetention(receipt,output,verifiedFinalization)}
+  catch(error){retention={status:'deferred',removed:[],pending:[{path:p.transaction,code:error.code??'HOST_UPGRADE_RETENTION_NOT_VERIFIED'}]}}
+  return {status:'ownership-anchor-ready',receiptPath:output,anchorOnly:true,hostRollbackReceipt:hostRollbackReceipt.path,hostRollbackKind,retention}
  },{paths:p})
 }
 export async function withHostUpgradeLease(receiptPath,options,operation){

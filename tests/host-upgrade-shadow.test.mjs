@@ -98,6 +98,7 @@ test('new-target ownership anchor supports strict future ownership and next host
  const ownershipBackupRoot=join(PROMOTION_BACKUPS_ROOT,'host-anchor-fixture-'+randomUUID()),nextRoot=join(HOST_UPGRADE_ROOT,'fixture-next-'+randomUUID())
  t.after(async()=>{await rm(ownershipBackupRoot,{recursive:true,force:true});await rm(nextRoot,{recursive:true,force:true})})
  const anchor=await emitHostOwnershipAnchor(applied.receiptPath,{...f.options,ownershipBackupRoot,acknowledgement:HOST_UPGRADE_ACK})
+ assert.deepEqual(anchor.retention.pending,[]);assert.equal(anchor.retention.removed.length,4)
  const raw=JSON.parse(await readFile(anchor.receiptPath,'utf8'))
  assert.equal(raw.metadata.anchorOnly,true);assert.equal(raw.metadata.hostRollbackReceipt.path,applied.receiptPath)
  await readLiveUpdateReceipt({previousReceiptPath:anchor.receiptPath,paths:{install:plan.paths.install,profile:f.profile,backup:nextRoot},target:plan.newTarget,packageNames:raw.artifactPackageNames})
@@ -106,6 +107,36 @@ test('new-target ownership anchor supports strict future ownership and next host
  const before=await targetState(f.options.homeRoot)
  await rollbackLivePromotion({installRoot:plan.paths.install,profileRoot:f.profile,receiptPath:anchor.receiptPath,uiArtifactRoot:f.options.newUiArtifactRoot,policyArtifactRoot:f.options.newPolicyArtifactRoot,releaseLockPath:f.options.newReleaseLockPath,acknowledgement:LIVE_ACKNOWLEDGEMENT})
  assert.deepEqual(await targetState(f.options.homeRoot),before)
+})
+test('second verified host promotion retires the first full backup and still rolls back',async t=>{
+ const f=await fixture(t),firstRoot=f.options.transactionRoot,nextRoot=join(HOST_UPGRADE_ROOT,'fixture-next-'+randomUUID())
+ const failedRoot=join(HOST_UPGRADE_ROOT,'fixture-failed-'+randomUUID()),pendingRoot=join(HOST_UPGRADE_ROOT,'fixture-pending-'+randomUUID())
+ const firstAnchor=join(PROMOTION_BACKUPS_ROOT,'host-anchor-fixture-'+randomUUID()),nextAnchor=join(PROMOTION_BACKUPS_ROOT,'host-anchor-fixture-'+randomUUID())
+ t.after(async()=>{for(const root of [nextRoot,firstAnchor,nextAnchor,failedRoot,pendingRoot])await rm(root,{recursive:true,force:true})})
+ const apply=async options=>{
+  const plan=await buildHostUpgradePlan(options),shadow=await stageHostUpgradeShadow(plan)
+  return applyHostUpgrade(shadow.receiptPath,{...options,acknowledgement:HOST_UPGRADE_ACK})
+ }
+ const failed=await stageHostUpgradeShadow(await buildHostUpgradePlan({...f.options,transactionRoot:failedRoot}))
+ await assert.rejects(applyHostUpgrade(failed.receiptPath,{...f.options,acknowledgement:HOST_UPGRADE_ACK,faultAt:1}),{code:'HOST_UPGRADE_FIXTURE_FAULT'})
+ await stageHostUpgradeShadow(await buildHostUpgradePlan({...f.options,transactionRoot:pendingRoot}))
+ const first=await apply(f.options)
+ const anchor=await emitHostOwnershipAnchor(first.receiptPath,{...f.options,ownershipBackupRoot:firstAnchor,acknowledgement:HOST_UPGRADE_ACK})
+ assert.deepEqual(anchor.retention.pending,[])
+ assert.equal((await targetState(failedRoot)).type,'missing')
+ assert.equal((await targetState(pendingRoot)).type,'directory')
+ const nextOptions={...f.options,transactionRoot:nextRoot,previousReceiptPath:anchor.receiptPath,
+  newInstallRoot:join(firstRoot,'before/install'),oldReleaseLockPath:f.options.newReleaseLockPath,newReleaseLockPath:f.options.oldReleaseLockPath,
+  oldUiArtifactRoot:f.options.newUiArtifactRoot,newUiArtifactRoot:f.options.oldUiArtifactRoot,
+  oldPolicyArtifactRoot:f.options.newPolicyArtifactRoot,newPolicyArtifactRoot:f.options.oldPolicyArtifactRoot}
+ const second=await apply(nextOptions)
+ const completed=await emitHostOwnershipAnchor(second.receiptPath,{...nextOptions,ownershipBackupRoot:nextAnchor,acknowledgement:HOST_UPGRADE_ACK})
+ assert.deepEqual(completed.retention.pending,[])
+ assert.ok(completed.retention.removed.includes(firstRoot))
+ assert.equal((await targetState(firstRoot)).type,'missing')
+ assert.equal((await targetState(join(nextRoot,'before/install'))).type,'directory')
+ await rollbackHostUpgrade(second.receiptPath,{...nextOptions,acknowledgement:HOST_ROLLBACK_ACK})
+ assert.equal(await readFile(join(f.options.oldInstallRoot,'DeepSeek Harness.exe'),'utf8'),'new exe')
 })
 for(const fixtureCrashAt of [1,2,3])test(`rollback interruption after root ${fixtureCrashAt} restores new migrated state`,async t=>{
  const f=await fixture(t),plan=await buildHostUpgradePlan(f.options),shadow=await stageHostUpgradeShadow(plan),applied=await applyHostUpgrade(shadow.receiptPath,{...f.options,acknowledgement:HOST_UPGRADE_ACK})

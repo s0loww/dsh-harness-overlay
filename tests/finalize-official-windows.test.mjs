@@ -2,9 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdir,readFile,writeFile,rm} from 'node:fs/promises'
 import {join,relative} from 'node:path'
-import {createHash} from 'node:crypto'
+import {createHash,randomUUID} from 'node:crypto'
 import {hostFixture} from './fixtures/host-upgrade.mjs'
-import {buildHostUpgradePlan,stageHostUpgradeShadow,applyHostUpgrade,HOST_UPGRADE_ACK,HOST_ROLLBACK_ACK} from '../scripts/upgrade-official-host.mjs'
+import {buildHostUpgradePlan,stageHostUpgradeShadow,applyHostUpgrade,emitHostOwnershipAnchor,HOST_UPGRADE_ACK,HOST_ROLLBACK_ACK} from '../scripts/upgrade-official-host.mjs'
+import {PROMOTION_BACKUPS_ROOT} from '../installer/official-live/common.mjs'
 import {captureOSBefore,runVerifiedOfficialInstallerAndFinalize,rollbackOfficialWindowsFinalization,recoverOfficialWindowsFinalizationRollback,installerArguments,inspectOfficialWindowsSignature} from '../scripts/finalize-official-windows.mjs'
 import {targetState,canonical} from '../installer/fs-state.mjs'
 import {sealReceipt,verifyReceiptIntegrity} from '../installer/receipt.mjs'
@@ -59,6 +60,11 @@ test('signed pinned private installer finalizes registry and uninstaller without
  const result=await runVerifiedOfficialInstallerAndFinalize(f.applied.receiptPath,f.options)
  assert.equal(result.status,'windows-finalized');assert.equal(f.calls,1);assert.deepEqual(await targetState(f.options.homeRoot),home);assert.deepEqual(await targetState(f.options.electronUserDataRoot),electron)
  const receipt=JSON.parse(await readFile(result.receiptPath,'utf8'));assert.ok(verifyReceiptIntegrity(receipt));assert.ok(receipt.after.install.files['new-official-notices.txt']);assert.equal(receipt.installer.result.exitCode,0)
+ const ownershipBackupRoot=join(PROMOTION_BACKUPS_ROOT,'host-anchor-fixture-'+randomUUID())
+ t.after(()=>rm(ownershipBackupRoot,{recursive:true,force:true}))
+ const anchor=await emitHostOwnershipAnchor(f.applied.receiptPath,{...f.options,ownershipBackupRoot,finalizationReceiptPath:result.receiptPath})
+ assert.deepEqual(anchor.retention.pending,[]);assert.equal(anchor.retention.removed.length,4)
+ assert.equal((await targetState(join(f.options.transactionRoot,'shadow'))).type,'directory')
  const rolled=await rollbackOfficialWindowsFinalization(result.receiptPath,{...f.options,acknowledgement:HOST_ROLLBACK_ACK})
  assert.equal(rolled.osRestored,true)
  for(const key of ['install','home','electronUserData'])assert.deepEqual(await targetState(f.plan.paths[key]),f.plan.before[key])
